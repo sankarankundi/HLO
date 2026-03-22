@@ -1,0 +1,999 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Adhi Secret Chat</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Syne+Mono&family=Syne:wght@400;600;800&family=Space+Mono:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet" />
+  <script src="/socket.io/socket.io.js"></script>
+
+  <style>
+    /* ── Reset & Variables ─────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #0a0a0a;
+      --surface:   #111111;
+      --surface2:  #181818;
+      --surface3:  #202020;
+      --border:    #2a2a2a;
+      --border2:   #333333;
+      --gold:      #D4A843;
+      --gold-dim:  #9A7830;
+      --gold-glow: rgba(212,168,67,0.18);
+      --gold-soft: rgba(212,168,67,0.08);
+      --text:      #E8E0D0;
+      --text-dim:  #887D6A;
+      --text-mute: #4A4540;
+      --red:       #C0392B;
+      --green:     #27AE60;
+      --radius:    4px;
+      --font-mono: 'Syne Mono', 'Space Mono', monospace;
+      --font-ui:   'Syne', sans-serif;
+    }
+
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-ui);
+      overflow: hidden;
+    }
+
+    /* Scanline overlay */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background: repeating-linear-gradient(
+        0deg,
+        transparent,
+        transparent 2px,
+        rgba(0,0,0,0.04) 2px,
+        rgba(0,0,0,0.04) 4px
+      );
+      pointer-events: none;
+      z-index: 9999;
+    }
+
+    /* Ambient glow */
+    body::after {
+      content: '';
+      position: fixed;
+      top: -30vh;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 60vw;
+      height: 60vh;
+      background: radial-gradient(ellipse, rgba(212,168,67,0.04) 0%, transparent 70%);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* ── Auth Screen ───────────────────────────────────────────────── */
+    #auth-screen {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      background: var(--bg);
+      padding: 2rem;
+    }
+
+    .auth-box {
+      width: 100%;
+      max-width: 420px;
+      border: 1px solid var(--border2);
+      background: var(--surface);
+      padding: 3rem 2.5rem;
+      position: relative;
+      animation: fadeUp 0.6s ease both;
+    }
+
+    .auth-box::before {
+      content: '';
+      position: absolute;
+      top: -1px; left: -1px; right: -1px;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--gold), transparent);
+    }
+
+    .auth-logo {
+      font-family: var(--font-ui);
+      font-weight: 800;
+      font-size: 1.1rem;
+      letter-spacing: 0.25em;
+      text-transform: uppercase;
+      color: var(--gold);
+      margin-bottom: 0.4rem;
+    }
+
+    .auth-subtitle {
+      font-family: var(--font-mono);
+      font-size: 0.65rem;
+      color: var(--text-mute);
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      margin-bottom: 2.5rem;
+    }
+
+    .auth-label {
+      font-family: var(--font-mono);
+      font-size: 0.65rem;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      color: var(--text-dim);
+      display: block;
+      margin-bottom: 0.5rem;
+    }
+
+    .auth-input {
+      width: 100%;
+      background: var(--surface2);
+      border: 1px solid var(--border2);
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 0.9rem;
+      padding: 0.75rem 1rem;
+      outline: none;
+      transition: border-color 0.2s, box-shadow 0.2s;
+      margin-bottom: 1rem;
+      border-radius: var(--radius);
+    }
+
+    .auth-input:focus {
+      border-color: var(--gold-dim);
+      box-shadow: 0 0 0 3px var(--gold-soft);
+    }
+
+    .auth-input::placeholder { color: var(--text-mute); }
+
+    .auth-btn {
+      width: 100%;
+      padding: 0.8rem;
+      background: var(--gold);
+      color: #0a0a0a;
+      border: none;
+      font-family: var(--font-ui);
+      font-weight: 800;
+      font-size: 0.8rem;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: background 0.2s, transform 0.1s;
+      border-radius: var(--radius);
+    }
+
+    .auth-btn:hover { background: #e8bc55; }
+    .auth-btn:active { transform: scale(0.99); }
+
+    .auth-error {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      color: var(--red);
+      margin-top: 0.75rem;
+      display: none;
+      letter-spacing: 0.05em;
+    }
+
+    .auth-divider {
+      border: none;
+      border-top: 1px solid var(--border);
+      margin: 1.5rem 0;
+    }
+
+    /* ── App Layout ────────────────────────────────────────────────── */
+    #app {
+      display: none;
+      height: 100vh;
+      display: none;
+      grid-template-rows: 56px 1fr auto;
+      grid-template-columns: 1fr 240px;
+      grid-template-areas:
+        "header header"
+        "chat   sidebar"
+        "input  sidebar";
+    }
+
+    #app.visible {
+      display: grid;
+    }
+
+    /* ── Header ────────────────────────────────────────────────────── */
+    header {
+      grid-area: header;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      padding: 0 1.5rem;
+      gap: 1rem;
+      background: var(--surface);
+      position: relative;
+      z-index: 10;
+    }
+
+    .header-logo {
+      font-family: var(--font-ui);
+      font-weight: 800;
+      font-size: 0.95rem;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--gold);
+    }
+
+    .header-sep {
+      width: 1px;
+      height: 20px;
+      background: var(--border2);
+    }
+
+    .header-status {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-family: var(--font-mono);
+      font-size: 0.65rem;
+      color: var(--text-mute);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 6px var(--green);
+      animation: pulse-dot 2s infinite;
+    }
+
+    .status-dot.offline { background: var(--red); box-shadow: 0 0 6px var(--red); animation: none; }
+
+    .header-spacer { flex: 1; }
+
+    .header-enc {
+      font-family: var(--font-mono);
+      font-size: 0.6rem;
+      color: var(--text-mute);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      border: 1px solid var(--border2);
+      padding: 0.2rem 0.5rem;
+      border-radius: 2px;
+    }
+
+    .logout-btn {
+      font-family: var(--font-mono);
+      font-size: 0.6rem;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--text-mute);
+      background: none;
+      border: 1px solid var(--border);
+      padding: 0.3rem 0.7rem;
+      cursor: pointer;
+      transition: color 0.2s, border-color 0.2s;
+      border-radius: var(--radius);
+    }
+    .logout-btn:hover { color: var(--red); border-color: var(--red); }
+
+    /* ── Chat area ─────────────────────────────────────────────────── */
+    #messages {
+      grid-area: chat;
+      overflow-y: auto;
+      padding: 1.5rem 1.5rem 0.5rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.15rem;
+      scroll-behavior: smooth;
+    }
+
+    #messages::-webkit-scrollbar { width: 4px; }
+    #messages::-webkit-scrollbar-track { background: transparent; }
+    #messages::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+
+    /* Date divider */
+    .date-divider {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      margin: 1rem 0 0.5rem;
+    }
+    .date-divider span {
+      font-family: var(--font-mono);
+      font-size: 0.6rem;
+      color: var(--text-mute);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .date-divider::before, .date-divider::after {
+      content: '';
+      flex: 1;
+      height: 1px;
+      background: var(--border);
+    }
+
+    /* System message */
+    .msg-system {
+      text-align: center;
+      font-family: var(--font-mono);
+      font-size: 0.62rem;
+      color: var(--text-mute);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding: 0.4rem 0;
+      animation: fadeIn 0.3s ease;
+    }
+
+    /* Chat bubble */
+    .msg-wrap {
+      display: flex;
+      flex-direction: column;
+      max-width: 72%;
+      animation: fadeUp 0.25s ease both;
+      margin-bottom: 0.1rem;
+    }
+
+    .msg-wrap.own {
+      align-self: flex-end;
+      align-items: flex-end;
+    }
+
+    .msg-wrap.other {
+      align-self: flex-start;
+      align-items: flex-start;
+    }
+
+    .msg-meta {
+      font-family: var(--font-mono);
+      font-size: 0.6rem;
+      letter-spacing: 0.05em;
+      margin-bottom: 0.25rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .msg-username {
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+    }
+
+    .msg-time {
+      color: var(--text-mute);
+    }
+
+    .msg-bubble {
+      padding: 0.65rem 1rem;
+      font-size: 0.88rem;
+      line-height: 1.55;
+      word-break: break-word;
+      position: relative;
+      border-radius: var(--radius);
+    }
+
+    .msg-wrap.own .msg-bubble {
+      background: var(--gold);
+      color: #0a0a0a;
+      border-bottom-right-radius: 1px;
+    }
+
+    .msg-wrap.other .msg-bubble {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-bottom-left-radius: 1px;
+    }
+
+    /* Consecutive messages grouping */
+    .msg-wrap.grouped { margin-top: -0.05rem; }
+    .msg-wrap.grouped .msg-meta { display: none; }
+
+    /* ── Typing indicator ──────────────────────────────────────────── */
+    #typing-area {
+      grid-area: input;
+      padding: 0.3rem 1.5rem 0;
+      min-height: 22px;
+      display: flex;
+      align-items: center;
+    }
+
+    #typing-text {
+      font-family: var(--font-mono);
+      font-size: 0.65rem;
+      color: var(--text-mute);
+      letter-spacing: 0.05em;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .typing-dots {
+      display: inline-flex;
+      gap: 3px;
+    }
+
+    .typing-dots span {
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: var(--gold-dim);
+      animation: blink 1.2s infinite;
+    }
+    .typing-dots span:nth-child(2) { animation-delay: 0.2s; }
+    .typing-dots span:nth-child(3) { animation-delay: 0.4s; }
+
+    /* ── Input bar ─────────────────────────────────────────────────── */
+    #input-bar {
+      padding: 0.75rem 1.5rem 1rem;
+      display: flex;
+      gap: 0.6rem;
+      align-items: flex-end;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      position: relative;
+    }
+
+    #msg-input {
+      flex: 1;
+      background: var(--surface2);
+      border: 1px solid var(--border2);
+      color: var(--text);
+      font-family: var(--font-ui);
+      font-size: 0.88rem;
+      padding: 0.65rem 1rem;
+      outline: none;
+      resize: none;
+      max-height: 120px;
+      overflow-y: auto;
+      line-height: 1.5;
+      border-radius: var(--radius);
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+
+    #msg-input:focus {
+      border-color: var(--gold-dim);
+      box-shadow: 0 0 0 3px var(--gold-soft);
+    }
+
+    #msg-input::placeholder { color: var(--text-mute); }
+
+    #send-btn {
+      width: 42px;
+      height: 42px;
+      border-radius: var(--radius);
+      background: var(--gold);
+      border: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: background 0.2s, transform 0.1s;
+    }
+
+    #send-btn:hover { background: #e8bc55; }
+    #send-btn:active { transform: scale(0.95); }
+
+    #send-btn svg { fill: #0a0a0a; }
+
+    /* ── Sidebar ───────────────────────────────────────────────────── */
+    #sidebar {
+      grid-area: sidebar;
+      border-left: 1px solid var(--border);
+      background: var(--surface);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .sidebar-header {
+      padding: 1rem 1.2rem 0.75rem;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .sidebar-title {
+      font-family: var(--font-mono);
+      font-size: 0.6rem;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      color: var(--text-mute);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    #user-count {
+      background: var(--gold);
+      color: #0a0a0a;
+      font-size: 0.6rem;
+      font-weight: 700;
+      padding: 0.1rem 0.4rem;
+      border-radius: 10px;
+    }
+
+    #user-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 0.75rem 0;
+    }
+
+    #user-list::-webkit-scrollbar { width: 3px; }
+    #user-list::-webkit-scrollbar-thumb { background: var(--border); }
+
+    .user-item {
+      padding: 0.5rem 1.2rem;
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      transition: background 0.15s;
+    }
+
+    .user-item:hover { background: var(--surface2); }
+
+    .user-avatar {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-ui);
+      font-weight: 800;
+      font-size: 0.65rem;
+      flex-shrink: 0;
+      color: #0a0a0a;
+    }
+
+    .user-name {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--text);
+      text-overflow: ellipsis;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+
+    .user-you {
+      font-family: var(--font-mono);
+      font-size: 0.55rem;
+      color: var(--text-mute);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-left: auto;
+    }
+
+    /* Sidebar footer */
+    .sidebar-footer {
+      border-top: 1px solid var(--border);
+      padding: 0.9rem 1.2rem;
+    }
+
+    .sidebar-info {
+      font-family: var(--font-mono);
+      font-size: 0.58rem;
+      color: var(--text-mute);
+      letter-spacing: 0.06em;
+      line-height: 1.6;
+      text-transform: uppercase;
+    }
+
+    /* ── Empty state ───────────────────────────────────────────────── */
+    #empty-state {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.4rem;
+      height: 100%;
+      color: var(--text-mute);
+      user-select: none;
+    }
+
+    .empty-icon {
+      font-size: 2rem;
+      opacity: 0.3;
+      margin-bottom: 0.5rem;
+    }
+
+    .empty-label {
+      font-family: var(--font-mono);
+      font-size: 0.65rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    /* ── Animations ────────────────────────────────────────────────── */
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(8px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; }
+      to   { opacity: 1; }
+    }
+
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: 0.4; }
+    }
+
+    @keyframes blink {
+      0%, 80%, 100% { transform: scale(1); opacity: 0.5; }
+      40%           { transform: scale(1.3); opacity: 1; }
+    }
+
+    /* ── Responsive ────────────────────────────────────────────────── */
+    @media (max-width: 600px) {
+      #app.visible {
+        grid-template-columns: 1fr;
+        grid-template-rows: 56px 1fr auto auto;
+        grid-template-areas:
+          "header"
+          "chat"
+          "input"
+          "sidebar";
+      }
+      #sidebar {
+        border-left: none;
+        border-top: 1px solid var(--border);
+        height: 120px;
+        flex-direction: row;
+      }
+      .sidebar-header { display: none; }
+      #user-list { display: flex; flex-direction: row; gap: 0; overflow-x: auto; overflow-y: hidden; padding: 0.5rem; }
+      .user-item { flex-direction: column; gap: 0.2rem; padding: 0.5rem 0.7rem; min-width: 60px; }
+      .user-name { font-size: 0.6rem; }
+      .user-you { display: none; }
+      .sidebar-footer { display: none; }
+      .msg-wrap { max-width: 88%; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- ═══ Auth Screen ═══════════════════════════════════════════════════════════ -->
+<div id="auth-screen">
+  <div class="auth-box">
+    <div class="auth-logo">⬡ Adhi Secret Chat</div>
+    <div class="auth-subtitle">Encrypted · Private · Real-time</div>
+
+    <label class="auth-label" for="input-username">Alias</label>
+    <input id="input-username" class="auth-input" type="text" placeholder="Enter your display name" maxlength="24" autocomplete="off" />
+
+    <label class="auth-label" for="input-password">Passphrase</label>
+    <input id="input-password" class="auth-input" type="password" placeholder="Enter the vault passphrase" autocomplete="off" />
+
+    <button id="auth-submit" class="auth-btn">Enter the Vault</button>
+    <div id="auth-error" class="auth-error"></div>
+  </div>
+</div>
+
+<!-- ═══ Main App ══════════════════════════════════════════════════════════════ -->
+<div id="app">
+
+  <header>
+    <span class="header-logo">⬡ Adhi Secret Chat</span>
+    <div class="header-sep"></div>
+    <div class="header-status">
+      <div class="status-dot" id="conn-dot"></div>
+      <span id="conn-label">Connected</span>
+    </div>
+    <div class="header-spacer"></div>
+    <div class="header-enc">E2E · AES-256</div>
+    <button class="logout-btn" id="logout-btn">Leave</button>
+  </header>
+
+  <div id="messages">
+    <div id="empty-state">
+      <div class="empty-icon">🔒</div>
+      <div class="empty-label">Vault is silent…</div>
+    </div>
+  </div>
+
+  <div id="typing-area">
+    <div id="typing-text" style="display:none"></div>
+  </div>
+
+  <div id="input-bar">
+    <textarea id="msg-input" rows="1" placeholder="Type a secret message…" maxlength="2000"></textarea>
+    <button id="send-btn" title="Send">
+      <svg width="18" height="18" viewBox="0 0 24 24"><path d="M2 21L23 12 2 3v7l15 2-15 2z"/></svg>
+    </button>
+  </div>
+
+  <aside id="sidebar">
+    <div class="sidebar-header">
+      <div class="sidebar-title">
+        <span>Members</span>
+        <span id="user-count">0</span>
+      </div>
+    </div>
+    <div id="user-list"></div>
+    <div class="sidebar-footer">
+      <div class="sidebar-info">
+        Real-time chat<br />
+        Messages kept in vault<br />
+        during session only
+      </div>
+    </div>
+  </aside>
+
+</div>
+
+<script>
+/* ── State ──────────────────────────────────────────────────────────────────── */
+let socket = null;
+let myUsername = "";
+let mySocketId = "";
+let lastSenderId = "";
+let lastSenderTime = 0;
+const GROUPING_GAP_MS = 60000; // 1 min
+
+/* ── DOM refs ───────────────────────────────────────────────────────────────── */
+const authScreen    = document.getElementById("auth-screen");
+const app           = document.getElementById("app");
+const inputUsername = document.getElementById("input-username");
+const inputPassword = document.getElementById("input-password");
+const authSubmit    = document.getElementById("auth-submit");
+const authError     = document.getElementById("auth-error");
+const messagesEl    = document.getElementById("messages");
+const emptyState    = document.getElementById("empty-state");
+const msgInput      = document.getElementById("msg-input");
+const sendBtn       = document.getElementById("send-btn");
+const userList      = document.getElementById("user-list");
+const userCount     = document.getElementById("user-count");
+const typingText    = document.getElementById("typing-text");
+const connDot       = document.getElementById("conn-dot");
+const connLabel     = document.getElementById("conn-label");
+const logoutBtn     = document.getElementById("logout-btn");
+
+/* ── Auth ───────────────────────────────────────────────────────────────────── */
+authSubmit.addEventListener("click", handleLogin);
+[inputUsername, inputPassword].forEach(el => {
+  el.addEventListener("keydown", e => { if (e.key === "Enter") handleLogin(); });
+});
+
+async function handleLogin() {
+  const username = inputUsername.value.trim();
+  const password = inputPassword.value.trim();
+
+  if (!username) return showAuthError("Please enter an alias");
+  if (!password) return showAuthError("Please enter the passphrase");
+
+  authSubmit.disabled = true;
+  authSubmit.textContent = "Verifying…";
+  authError.style.display = "none";
+
+  try {
+    const res = await fetch("/api/auth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    });
+    const data = await res.json();
+
+    if (!data.ok) {
+      showAuthError("Wrong passphrase. Access denied.");
+      authSubmit.disabled = false;
+      authSubmit.textContent = "Enter the Vault";
+      return;
+    }
+
+    myUsername = username;
+    connectSocket(password);
+  } catch (err) {
+    showAuthError("Connection failed. Try again.");
+    authSubmit.disabled = false;
+    authSubmit.textContent = "Enter the Vault";
+  }
+}
+
+function showAuthError(msg) {
+  authError.textContent = msg;
+  authError.style.display = "block";
+}
+
+/* ── Socket ─────────────────────────────────────────────────────────────────── */
+function connectSocket(password) {
+  socket = io({ auth: { password } });
+
+  socket.on("connect", () => {
+    mySocketId = socket.id;
+    socket.emit("user:join", { username: myUsername });
+
+    authScreen.style.display = "none";
+    app.classList.add("visible");
+    setConnected(true);
+  });
+
+  socket.on("connect_error", (err) => {
+    authSubmit.disabled = false;
+    authSubmit.textContent = "Enter the Vault";
+    authScreen.style.display = "flex";
+    app.classList.remove("visible");
+    showAuthError(err.message === "AUTH_FAILED" ? "Wrong passphrase." : "Connection error.");
+  });
+
+  socket.on("disconnect", () => {
+    setConnected(false);
+  });
+
+  socket.on("reconnect", () => {
+    setConnected(true);
+    socket.emit("user:join", { username: myUsername });
+  });
+
+  socket.on("history", (messages) => {
+    messagesEl.innerHTML = "";
+    emptyState.remove();
+    lastSenderId = "";
+    lastSenderTime = 0;
+    messages.forEach(appendMessage);
+    scrollToBottom(false);
+  });
+
+  socket.on("message:new", (msg) => {
+    if (emptyState.parentNode) emptyState.remove();
+    appendMessage(msg);
+    scrollToBottom(true);
+  });
+
+  socket.on("users:update", (users) => {
+    renderUsers(users);
+  });
+
+  socket.on("typing:update", (typers) => {
+    renderTyping(typers);
+  });
+}
+
+/* ── Append message ─────────────────────────────────────────────────────────── */
+function appendMessage(msg) {
+  if (msg.type === "system") {
+    const el = document.createElement("div");
+    el.className = "msg-system";
+    el.textContent = msg.text;
+    messagesEl.appendChild(el);
+    lastSenderId = "";
+    lastSenderTime = 0;
+    return;
+  }
+
+  const isOwn = msg.userId === mySocketId;
+  const now = new Date(msg.timestamp).getTime();
+  const grouped = msg.userId === lastSenderId && (now - lastSenderTime) < GROUPING_GAP_MS;
+
+  const wrap = document.createElement("div");
+  wrap.className = `msg-wrap ${isOwn ? "own" : "other"}${grouped ? " grouped" : ""}`;
+  wrap.dataset.id = msg.id;
+
+  const timeStr = new Date(msg.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+  wrap.innerHTML = `
+    <div class="msg-meta">
+      <span class="msg-username" style="color:${msg.color}">${escapeHtml(msg.username)}</span>
+      <span class="msg-time">${timeStr}</span>
+    </div>
+    <div class="msg-bubble">${escapeHtml(msg.text)}</div>
+  `;
+
+  messagesEl.appendChild(wrap);
+  lastSenderId = msg.userId;
+  lastSenderTime = now;
+}
+
+/* ── Scroll ─────────────────────────────────────────────────────────────────── */
+function scrollToBottom(smooth) {
+  messagesEl.scrollTo({ top: messagesEl.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+}
+
+/* ── Users ──────────────────────────────────────────────────────────────────── */
+function renderUsers(users) {
+  userCount.textContent = users.length;
+  userList.innerHTML = "";
+  users.forEach(u => {
+    const isMe = u.id === mySocketId;
+    const item = document.createElement("div");
+    item.className = "user-item";
+    item.innerHTML = `
+      <div class="user-avatar" style="background:${u.color}">${u.username.charAt(0).toUpperCase()}</div>
+      <span class="user-name">${escapeHtml(u.username)}</span>
+      ${isMe ? '<span class="user-you">you</span>' : ""}
+    `;
+    userList.appendChild(item);
+  });
+}
+
+/* ── Typing ─────────────────────────────────────────────────────────────────── */
+let typingTimer = null;
+let isTyping = false;
+
+msgInput.addEventListener("input", () => {
+  autoResize();
+  if (!socket) return;
+  if (!isTyping) {
+    isTyping = true;
+    socket.emit("typing:start");
+  }
+  clearTimeout(typingTimer);
+  typingTimer = setTimeout(() => {
+    isTyping = false;
+    socket.emit("typing:stop");
+  }, 1500);
+});
+
+function renderTyping(typers) {
+  const others = typers.filter(t => t.username !== myUsername);
+  if (others.length === 0) {
+    typingText.style.display = "none";
+    return;
+  }
+  const names = others.map(t => `<span style="color:${t.color}">${escapeHtml(t.username)}</span>`).join(", ");
+  const verb = others.length === 1 ? "is" : "are";
+  typingText.innerHTML = `${names} ${verb} typing <span class="typing-dots"><span></span><span></span><span></span></span>`;
+  typingText.style.display = "flex";
+}
+
+/* ── Send ───────────────────────────────────────────────────────────────────── */
+sendBtn.addEventListener("click", sendMessage);
+msgInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    sendMessage();
+  }
+});
+
+function sendMessage() {
+  if (!socket) return;
+  const text = msgInput.value.trim();
+  if (!text) return;
+  socket.emit("message:send", { text });
+  msgInput.value = "";
+  autoResize();
+  clearTimeout(typingTimer);
+  isTyping = false;
+  socket.emit("typing:stop");
+}
+
+/* ── Auto-resize textarea ───────────────────────────────────────────────────── */
+function autoResize() {
+  msgInput.style.height = "auto";
+  msgInput.style.height = Math.min(msgInput.scrollHeight, 120) + "px";
+}
+
+/* ── Connection status ──────────────────────────────────────────────────────── */
+function setConnected(ok) {
+  connDot.className = "status-dot" + (ok ? "" : " offline");
+  connLabel.textContent = ok ? "Connected" : "Disconnected";
+}
+
+/* ── Logout ─────────────────────────────────────────────────────────────────── */
+logoutBtn.addEventListener("click", () => {
+  if (socket) socket.disconnect();
+  app.classList.remove("visible");
+  authScreen.style.display = "flex";
+  authSubmit.disabled = false;
+  authSubmit.textContent = "Enter the Vault";
+  inputPassword.value = "";
+  messagesEl.innerHTML = `<div id="empty-state"><div class="empty-icon">🔒</div><div class="empty-label">Vault is silent…</div></div>`;
+  lastSenderId = ""; lastSenderTime = 0;
+});
+
+/* ── Helpers ────────────────────────────────────────────────────────────────── */
+function escapeHtml(str) {
+  return str.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+
+/* Focus username on load */
+inputUsername.focus();
+</script>
+</body>
+</html>

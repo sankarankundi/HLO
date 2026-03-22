@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: adhi-secret-chat
+    env: node
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: CHAT_PASSWORD
+        value: adhi2024
+      - key: NODE_ENV
+        value: production
